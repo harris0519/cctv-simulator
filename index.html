@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCTV system simulator</title>
+<meta name="claude:search" content="An interactive CCTV system simulator and planner built on a catalog of Hikvision recorders, cameras and PoE switches. It starts empty: pick an NVR or Turbo HD DVR, add camera models, hard drives and switches, and choose the wiring (RG59 coax with BNC, UTP with video baluns, or Cat6 with RJ45 and PoE). It shows recording retention in days, a wiring diagram, design checks against each device's limits, and a bill of materials. Also called a CCTV storage calculator or surveillance design tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: installer's worksheet. Devices are added in a left column, results on the right:
+   headline numbers, design checks, wiring diagram, retention by drive size, materials. */
+:root{
+  --bg:#eef1f4; --surface:#ffffff; --sunk:#f5f7f9; --ink:#15212b; --muted:#5a6a78; --line:#cfd7de;
+  --accent:#2456c8; --accent-soft:#e3eafb; --power:#c4472b;
+  --good:#1f7a4d; --good-soft:#dff1e7; --warn:#96610a; --warn-soft:#fbefd3; --bad:#b3261e; --bad-soft:#fbe2df;
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"IBM Plex Sans","Segoe UI",Helvetica,Arial,sans-serif;
+  --mono:"IBM Plex Mono",Consolas,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#10171d; --surface:#18222b; --sunk:#131c24; --ink:#e6ecf1; --muted:#94a3b0; --line:#2e3c48;
+    --accent:#7ea6ff; --accent-soft:#1d2c4d; --power:#f08a6c;
+    --good:#5fcf95; --good-soft:#143326; --warn:#e8b54a; --warn-soft:#3a2d0f; --bad:#ff8a80; --bad-soft:#421c19;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#10171d; --surface:#18222b; --sunk:#131c24; --ink:#e6ecf1; --muted:#94a3b0; --line:#2e3c48;
+  --accent:#7ea6ff; --accent-soft:#1d2c4d; --power:#f08a6c;
+  --good:#5fcf95; --good-soft:#143326; --warn:#e8b54a; --warn-soft:#3a2d0f; --bad:#ff8a80; --bad-soft:#421c19;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--body)}
+header.top{padding:22px 20px 6px;max-width:1500px;margin:0 auto;display:flex;gap:14px 24px;justify-content:space-between;align-items:end;flex-wrap:wrap}
+header.top h1{font:600 34px/1.05 var(--display);letter-spacing:.01em;margin:0;text-wrap:balance}
+header.top p{margin:6px 0 0;color:var(--muted);max-width:65ch}
+header.top .acts{display:flex;gap:8px}
+main{display:grid;gap:18px;padding:14px 20px 40px;max-width:1500px;margin:0 auto;grid-template-columns:minmax(0,1fr)}
+@media (min-width:1040px){main{grid-template-columns:minmax(340px,440px) minmax(0,1fr);align-items:start}}
+.col{display:flex;flex-direction:column;gap:18px;min-width:0}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+.panel>h2{font:600 21px/1.1 var(--display);letter-spacing:.02em;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.panel>h2 small{font:400 13px var(--body);color:var(--muted);letter-spacing:0}
+.grid{display:grid;gap:10px 12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid .wide{grid-column:1/-1}
+.f{display:flex;flex-direction:column;gap:3px;min-width:0}
+.f>span{font-size:12.5px;color:var(--muted);font-weight:500}
+.f small{font-size:12px;color:var(--muted)}
+input[type=number],input[type=text],select{width:100%;font:inherit;color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:6px 8px;min-height:34px}
+input[type=number]{font-family:var(--mono);font-size:14px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:5px;overflow:hidden;margin-bottom:12px}
+.seg label{position:relative;display:block;cursor:pointer}
+.seg input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.seg span{display:block;padding:9px 10px;text-align:center;font-weight:600;background:var(--sunk);color:var(--muted)}
+.seg span small{display:block;font-weight:400;font-size:12px}
+.seg input:checked+span{background:var(--accent);color:var(--surface)}
+.seg input:focus-visible+span{outline:2px solid var(--ink);outline-offset:-3px}
+.group{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:5px;padding:12px;background:var(--sunk);display:flex;flex-direction:column;gap:10px}
+.group+.group,.row+.row{margin-top:10px}
+.head,.row{display:flex;gap:8px;align-items:end}
+.head .f,.row .f{flex:1}
+.head .q,.row .q{flex:0 0 76px}
+.gstat{margin:0;font:13px var(--mono);color:var(--muted)}
+.gstat b{color:var(--ink);font-weight:500}
+.empty{margin:0;padding:14px;border:1px dashed var(--line);border-radius:5px;color:var(--muted);font-size:14px;background:var(--sunk)}
+.after{margin-top:12px}
+button{font:600 14px var(--body);border-radius:4px;border:1px solid var(--accent);background:var(--accent);color:var(--surface);padding:7px 12px;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)}
+button.del{background:transparent;color:var(--bad);border-color:var(--line);padding:6px 9px;min-height:34px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.checks-row{display:flex;flex-wrap:wrap;gap:8px 18px}
+.tick{display:flex;gap:7px;align-items:center;font-size:14px;cursor:pointer}
+.tick input{width:16px;height:16px;accent-color:var(--accent)}
+.tiles{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px;border-top:4px solid var(--line)}
+.tile .k{font-size:12.5px;color:var(--muted);font-weight:500}
+.tile .v{font:500 27px/1.15 var(--mono);font-variant-numeric:tabular-nums}
+.tile .v small{font-size:14px;color:var(--muted);font-weight:400}
+.tile .s{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.tile.ok{border-top-color:var(--good)} .tile.warn{border-top-color:var(--warn)} .tile.bad{border-top-color:var(--bad)}
+.pill{display:inline-block;font:600 11.5px var(--body);padding:2px 8px;border-radius:99px;letter-spacing:.02em;white-space:nowrap}
+.pill.ok{background:var(--good-soft);color:var(--good)} .pill.warn{background:var(--warn-soft);color:var(--warn)} .pill.bad{background:var(--bad-soft);color:var(--bad)} .pill.todo{background:var(--accent-soft);color:var(--accent)}
+ul.checks{list-style:none;margin:0;padding:0;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+ul.checks li{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:9px 10px;border:1px solid var(--line);border-left-width:4px;border-radius:4px;background:var(--sunk);align-items:start}
+ul.checks li.ok{border-left-color:var(--good)} ul.checks li.warn{border-left-color:var(--warn)} ul.checks li.bad{border-left-color:var(--bad)} ul.checks li.todo{border-left-color:var(--accent)}
+ul.checks b{font-weight:600}
+ul.checks p{margin:0;grid-column:2;font-size:13.5px;color:var(--muted)}
+figure{margin:0}
+.scroll{overflow-x:auto}
+svg.dia{display:block;width:100%;min-width:800px;height:auto;font-family:var(--body)}
+.d-box{fill:var(--sunk);stroke:var(--ink);stroke-width:1.3}
+.d-ghost{fill:none;stroke:var(--muted);stroke-width:1.3;stroke-dasharray:5 4}
+.d-rec{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.8}
+.d-t{fill:var(--ink);font-size:12.5px;font-weight:600}
+.d-s{fill:var(--muted);font-size:11.5px}
+.d-lbl{fill:var(--accent);font-size:11.5px;font-weight:600}
+.d-plbl{fill:var(--power);font-size:11px;font-weight:600}
+.d-data{fill:none;stroke:var(--accent);stroke-width:2}
+.d-pwr{fill:none;stroke:var(--power);stroke-width:2;stroke-dasharray:6 4}
+.d-dot{fill:var(--accent)}
+.d-ico{fill:none;stroke:var(--ink);stroke-width:1.4}
+figcaption{font-size:13.5px;color:var(--muted);margin-top:10px;max-width:90ch}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:30px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:6px}
+.legend i.p{border-top:2px dashed var(--power)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+td.n,th.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.cat td{background:var(--sunk);font:600 15px var(--display);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);padding-top:9px}
+td .spec{color:var(--muted);font-size:13px}
+.bar{position:relative;height:14px;background:var(--sunk);border:1px solid var(--line);border-radius:3px;min-width:140px}
+.bar b{position:absolute;left:0;top:0;bottom:0;background:var(--muted);border-radius:2px}
+.bar.ok b{background:var(--good)}
+.bar u{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+td button{padding:3px 9px;font-size:12.5px}
+.notes{font-size:13.5px;color:var(--muted);margin:0;padding-left:18px;max-width:90ch}
+.notes li+li{margin-top:4px}
+#copymsg{font:400 13px var(--body);color:var(--good)}
+@media (max-width:520px){.grid{grid-template-columns:1fr}header.top h1{font-size:28px}}
+@media (prefers-reduced-motion:no-preference){.bar b{transition:width .2s}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>CCTV system simulator</h1>
+    <p>Pick a Hikvision recorder, then add the cameras, hard drives and switches you prefer. Retention, the wiring diagram, design checks and the materials list update as you go.</p>
+  </div>
+  <div class="acts"><button type="button" class="ghost" id="example">Load an example</button><button type="button" class="ghost" id="clear">Clear all</button></div>
+</header>
+<main>
+  <div class="col" id="inputs"></div>
+  <div class="col" id="results">
+    <div class="tiles" id="tiles"></div>
+    <section class="panel"><h2>Design checks</h2><ul class="checks" id="checks"></ul></section>
+    <section class="panel"><h2>Wiring diagram</h2>
+      <figure><div class="scroll" id="dia"></div>
+        <div class="legend"><span><i></i>Video or data cable</span><span><i class="p"></i>Power</span></div>
+        <figcaption id="diacap"></figcaption></figure>
+    </section>
+    <section class="panel"><h2>Retention by hard drive size <small id="rtsub"></small></h2><div id="rtwrap"></div></section>
+    <section class="panel"><h2>Materials summary <span><span id="copymsg" role="status"></span> <button class="ghost" id="copy" type="button">Copy list for Excel</button></span></h2><div id="bomwrap"></div></section>
+    <section class="panel"><h2>How the numbers are estimated</h2>
+      <ul class="notes" id="notes"></ul>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+/* ---------- Hikvision catalog ----------
+   Specs from Hikvision datasheets. Fields:
+   nvr: ch channels, bw incoming Mbps, mp max MP per channel, bays, tb max TB per drive, poe ports, poeW budget, std PoE standard, w watts without drives, raid
+   dvr: ch analog channels, fps {MP: max fps recorded}, bays, tb, w
+   ipcam: form, mp, fps at max resolution, kb max bitrate kbps, w max watts, poe standard, codecs
+   tvicam: form, mp, fps, w
+   poesw: poe ports, w budget, pp max W per port, up uplinks; sw: ports */
+const ALLC=['h264','h264p','h265','h265p'];
+const CAT={
+nvr:[
+{m:'DS-7104NI-Q1/4P',ch:4,bw:40,mp:6,bays:1,tb:6,poe:4,poeW:36,std:'at',w:10,raid:0,t:'4 PoE'},
+{m:'DS-7604NI-Q1/4P(E)',ch:4,bw:40,mp:8,bays:1,tb:8,poe:4,poeW:50,std:'at',w:10,raid:0,t:'4 PoE'},
+{m:'DS-7604NI-K1/4P/4K',ch:4,bw:40,mp:12,bays:1,tb:12,poe:4,poeW:50,std:'at',w:10,raid:0,t:'4 PoE'},
+{m:'DS-7108NI-Q1/8P',ch:8,bw:60,mp:6,bays:1,tb:6,poe:8,poeW:75,std:'at',w:10,raid:0,t:'8 PoE'},
+{m:'DS-7108NI-Q1',ch:8,bw:60,mp:6,bays:1,tb:6,poe:0,poeW:0,std:'at',w:10,raid:0,t:'no PoE'},
+{m:'DS-7608NI-Q1/8P(E)',ch:8,bw:80,mp:8,bays:1,tb:8,poe:8,poeW:75,std:'at',w:10,raid:0,t:'8 PoE'},
+{m:'DS-7608NI-K2/8P/4K',ch:8,bw:80,mp:12,bays:2,tb:12,poe:8,poeW:80,std:'at',w:15,raid:0,t:'8 PoE'},
+{m:'DS-7608NI-K2/4K',ch:8,bw:80,mp:12,bays:2,tb:12,poe:0,poeW:0,std:'at',w:15,raid:0,t:'no PoE'},
+{m:'DS-7608NXI-K2/8P(E)',ch:8,bw:80,mp:16,bays:2,tb:16,poe:8,poeW:80,std:'at',w:15,raid:0,t:'AcuSense, 8 PoE'},
+{m:'DS-7608NI-M2/8P',ch:8,bw:128,mp:32,bays:2,tb:20,poe:8,poeW:120,std:'at',w:15,raid:0,t:'8K, 8 PoE'},
+{m:'DS-7616NI-Q2/16P(E)',ch:16,bw:160,mp:8,bays:2,tb:8,poe:16,poeW:150,std:'at',w:10,raid:0,t:'16 PoE'},
+{m:'DS-7616NI-K2/16P/4K',ch:16,bw:160,mp:12,bays:2,tb:12,poe:16,poeW:200,std:'at',w:15,raid:0,t:'16 PoE'},
+{m:'DS-7616NI-K2/4K',ch:16,bw:160,mp:12,bays:2,tb:12,poe:0,poeW:0,std:'at',w:15,raid:0,t:'no PoE'},
+{m:'DS-7616NXI-K2/16P(E)',ch:16,bw:160,mp:16,bays:2,tb:16,poe:16,poeW:200,std:'at',w:15,raid:0,t:'AcuSense, 16 PoE'},
+{m:'DS-7716NXI-K4/16P(E)',ch:16,bw:160,mp:16,bays:4,tb:16,poe:16,poeW:200,std:'at',w:50,raid:0,t:'AcuSense, 16 PoE, 4 bays'},
+{m:'DS-7616NI-M2/16P',ch:16,bw:256,mp:32,bays:2,tb:20,poe:16,poeW:200,std:'at',w:15,raid:0,t:'8K, 16 PoE'},
+{m:'DS-7716NI-M4/16P',ch:16,bw:256,mp:32,bays:4,tb:20,poe:16,poeW:200,std:'at',w:15,raid:0,t:'8K, 16 PoE, 4 bays'},
+{m:'DS-7632NI-K2/16P/4K',ch:32,bw:256,mp:12,bays:2,tb:12,poe:16,poeW:200,std:'at',w:15,raid:0,t:'16 PoE'},
+{m:'DS-7632NI-K2/4K',ch:32,bw:256,mp:12,bays:2,tb:12,poe:0,poeW:0,std:'at',w:15,raid:0,t:'no PoE'},
+{m:'DS-7632NXI-K2/16P(E)',ch:32,bw:256,mp:16,bays:2,tb:16,poe:16,poeW:200,std:'at',w:15,raid:0,t:'AcuSense, 16 PoE'},
+{m:'DS-7732NXI-K4/16P(E)',ch:32,bw:256,mp:16,bays:4,tb:16,poe:16,poeW:200,std:'at',w:50,raid:0,t:'AcuSense, 16 PoE, 4 bays'},
+{m:'DS-7732NXI-K4(E)',ch:32,bw:256,mp:16,bays:4,tb:16,poe:0,poeW:0,std:'at',w:50,raid:0,t:'AcuSense, no PoE, 4 bays'},
+{m:'DS-7732NI-M4/16P',ch:32,bw:320,mp:32,bays:4,tb:20,poe:16,poeW:200,std:'at',w:15,raid:0,t:'8K, 16 PoE, 4 bays'},
+{m:'DS-7732NI-M4',ch:32,bw:320,mp:32,bays:4,tb:20,poe:0,poeW:0,std:'at',w:15,raid:0,t:'8K, no PoE, 4 bays'},
+{m:'DS-9632NXI-I8/S',ch:32,bw:320,mp:32,bays:8,tb:16,poe:0,poeW:0,std:'at',w:30,raid:1,t:'8 bays, RAID'},
+{m:'DS-9632NI-M8/R',ch:32,bw:320,mp:32,bays:8,tb:20,poe:0,poeW:0,std:'at',w:50,raid:1,t:'8K, 8 bays, RAID'},
+{m:'DS-7764NI-M4',ch:64,bw:400,mp:32,bays:4,tb:20,poe:0,poeW:0,std:'at',w:15,raid:0,t:'8K, 4 bays'},
+{m:'DS-9664NXI-I8/S',ch:64,bw:384,mp:32,bays:8,tb:16,poe:0,poeW:0,std:'at',w:30,raid:1,t:'8 bays, RAID'},
+{m:'DS-9664NI-M8',ch:64,bw:400,mp:32,bays:8,tb:20,poe:0,poeW:0,std:'at',w:50,raid:1,t:'8K, 8 bays, RAID'}],
+dvr:[
+{m:'DS-7204HGHI-M1',ch:4,fps:{2:25},bays:1,tb:4,w:16,t:'1080p Lite'},
+{m:'iDS-7204HQHI-M1/XT',ch:4,fps:{2:15,4:15,5:12},bays:1,tb:10,w:18,t:'5 MP Lite'},
+{m:'iDS-7204HUHI-M1/XT',ch:4,fps:{2:25,4:15,5:12,8:8},bays:1,tb:10,w:10,t:'8 MP'},
+{m:'iDS-7204HTHI-M1/XT',ch:4,fps:{2:25,4:25,5:20,8:15},bays:1,tb:12,w:15,t:'8 MP at 15 fps'},
+{m:'DS-7208HGHI-M1',ch:8,fps:{2:15},bays:1,tb:4,w:17,t:'1080p Lite'},
+{m:'iDS-7208HQHI-M1/XT',ch:8,fps:{2:15,4:15,5:12},bays:1,tb:10,w:18,t:'5 MP Lite'},
+{m:'iDS-7208HQHI-M2/XT',ch:8,fps:{2:15,4:15,5:12},bays:2,tb:10,w:30,t:'5 MP Lite, 2 bays'},
+{m:'iDS-7208HUHI-M1/T',ch:8,fps:{2:25,4:15,5:12,8:8},bays:1,tb:10,w:15,t:'8 MP'},
+{m:'iDS-7208HUHI-M2/XT',ch:8,fps:{2:25,4:15,5:12,8:8},bays:2,tb:12,w:40,t:'8 MP, 2 bays'},
+{m:'iDS-7208HTHI-M2/XT',ch:8,fps:{2:25,4:25,5:20,8:15},bays:2,tb:12,w:15,t:'8 MP at 15 fps, 2 bays'},
+{m:'iDS-7216HQHI-M1/XT',ch:16,fps:{2:15,4:15,5:12},bays:1,tb:12,w:24,t:'5 MP Lite'},
+{m:'iDS-7216HQHI-M2/XT',ch:16,fps:{2:15,4:15,5:12},bays:2,tb:12,w:40,t:'5 MP Lite, 2 bays'},
+{m:'iDS-7216HUHI-M2/XT',ch:16,fps:{2:25,4:15,5:12,8:8},bays:2,tb:12,w:60,t:'8 MP, 2 bays'},
+{m:'iDS-7316HUHI-M4/S',ch:16,fps:{2:25,4:15,5:12,8:8},bays:4,tb:12,w:35,t:'8 MP, 4 bays'},
+{m:'DS-7232HQHI-S2/XT',ch:32,fps:{2:15,4:15,5:12},bays:2,tb:12,w:60,t:'5 MP Lite, 2 bays'},
+{m:'iDS-7332HQHI-M4/S',ch:32,fps:{2:15,4:15,5:12},bays:4,tb:12,w:40,t:'5 MP Lite, 4 bays'},
+{m:'iDS-7332HUHI-M4/S',ch:32,fps:{2:25,4:15,5:12,8:8},bays:4,tb:12,w:55,t:'8 MP, 4 bays'}],
+ipcam:[
+{m:'DS-2CD1023G0-IUF',form:'bullet',mp:2,fps:30,kb:8192,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1023G2-LIU(F)',form:'bullet',mp:2,fps:30,kb:8192,w:6.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD1123G2-LIU(F)',form:'dome',mp:2,fps:30,kb:8192,w:7.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD1323G2-LIU(F)',form:'turret',mp:2,fps:30,kb:8192,w:6.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD2023G2-I(U)',form:'bullet',mp:2,fps:30,kb:8192,w:7,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2123G2-IU',form:'dome',mp:2,fps:30,kb:8192,w:7.5,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2323G3-LI(2U)Y',form:'turret',mp:2,fps:30,kb:8192,w:6.5,poe:'af',t:'Pro G3'},
+{m:'DS-2DE4225IWG1-E',form:'ptz',mp:2,fps:30,kb:16384,w:18,poe:'at',t:'25x zoom'},
+{m:'DS-2CD1043G0-I(UF)',form:'bullet',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1043G2-LIU(F)',form:'bullet',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD1143G2-I',form:'dome',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1343G0-I(UF)',form:'turret',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1343G2-LIU(F)',form:'turret',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD1047G2-L(UF)',form:'bullet',mp:4,fps:20,kb:8192,w:6.5,poe:'af',t:'Value ColorVu'},
+{m:'DS-2CD2043G2-I(U)',form:'bullet',mp:4,fps:30,kb:8192,w:7,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2143G2-I(S)',form:'dome',mp:4,fps:30,kb:8192,w:6.5,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2343G2-I(U)',form:'turret',mp:4,fps:30,kb:8192,w:7,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2347G2-L(U)',form:'turret',mp:4,fps:30,kb:8192,w:7.6,poe:'af',t:'Pro ColorVu'},
+{m:'DS-2CD2043G3-LI(2U)Y',form:'bullet',mp:4,fps:30,kb:8192,w:7.3,poe:'af',t:'Pro G3'},
+{m:'DS-2CD2343G3-LI(2U)Y',form:'turret',mp:4,fps:30,kb:8192,w:6.5,poe:'af',t:'Pro G3'},
+{m:'DS-2CD2643G2-IZS',form:'vari',mp:4,fps:30,kb:8192,w:15,poe:'at',t:'Pro, motorized zoom'},
+{m:'DS-2DE2A404IWG1-E',form:'ptz',mp:4,fps:30,kb:16384,w:9.2,poe:'af',t:'mini PTZ, 4x zoom'},
+{m:'DS-2DE4425IWG1-E',form:'ptz',mp:4,fps:30,kb:16384,w:18,poe:'at',t:'25x zoom'},
+{m:'DS-2CD1053G0-I(UF)',form:'bullet',mp:5,fps:20,kb:16384,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1063G2-LIU(F)',form:'bullet',mp:6,fps:20,kb:16384,w:6.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD2063G2-I(U)',form:'bullet',mp:6,fps:30,kb:16384,w:7.2,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2363G2-I(U)',form:'turret',mp:6,fps:20,kb:16384,w:7.5,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD1083G0-I',form:'bullet',mp:8,fps:15,kb:16384,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1383G0-I',form:'turret',mp:8,fps:15,kb:16384,w:6.5,poe:'af',t:'Value'},
+{m:'DS-2CD1183G2-LIU(F)',form:'dome',mp:8,fps:15,kb:16384,w:7.5,poe:'af',t:'Value, hybrid light'},
+{m:'DS-2CD2083G2-I(U)',form:'bullet',mp:8,fps:20,kb:16384,w:7.2,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2183G2-I(S)',form:'dome',mp:8,fps:20,kb:16384,w:7.5,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2383G2-I(U)',form:'turret',mp:8,fps:20,kb:16384,w:7.5,poe:'af',t:'Pro AcuSense'},
+{m:'DS-2CD2087G2-L(U)',form:'bullet',mp:8,fps:24,kb:16384,w:7.5,poe:'af',t:'Pro ColorVu'},
+{m:'DS-2CD2387G2-L(U)',form:'turret',mp:8,fps:24,kb:16384,w:6.5,poe:'af',t:'Pro ColorVu'},
+{m:'DS-2CD2083G3-LI(2U)Y',form:'bullet',mp:8,fps:30,kb:16384,w:8.7,poe:'af',t:'Pro G3'},
+{m:'DS-2CD2683G2-IZS',form:'vari',mp:8,fps:20,kb:16384,w:15,poe:'at',t:'Pro, motorized zoom'},
+{m:'DS-2DE4825IWG1-E',form:'ptz',mp:8,fps:30,kb:16384,w:18,poe:'at',t:'25x zoom'}],
+tvicam:[
+{m:'DS-2CE16D0T-IRF(C)',form:'bullet',mp:2,fps:30,w:3,t:'IR 25 m'},
+{m:'DS-2CE16D0T-ITF(C)',form:'bullet',mp:2,fps:30,w:3,t:'IR 30 m'},
+{m:'DS-2CE16D0T-ITPF(C)',form:'bullet',mp:2,fps:30,w:2.2,t:'plastic, IR 25 m'},
+{m:'DS-2CE76D0T-ITMF(C)',form:'turret',mp:2,fps:30,w:3,t:'IR 30 m'},
+{m:'DS-2CE56D0T-IRMF(C)',form:'turret',mp:2,fps:30,w:3,t:'IR 25 m'},
+{m:'DS-2CE10DF0T-F',form:'bullet',mp:2,fps:30,w:2.4,t:'ColorVu'},
+{m:'DS-2CE70DF0T-MF',form:'turret',mp:2,fps:30,w:2.4,t:'ColorVu'},
+{m:'DS-2AE4225ITG',form:'ptz',mp:2,fps:30,w:20,t:'25x zoom'},
+{m:'DS-2AE4425ITG',form:'ptz',mp:4,fps:30,w:20,t:'25x zoom'},
+{m:'DS-2CE16H0T-ITF(C)',form:'bullet',mp:5,fps:20,w:4.3,t:'5 MP, IR 30 m'},
+{m:'DS-2CE76H0T-ITMF(C)',form:'turret',mp:5,fps:20,w:4.3,t:'5 MP, IR 30 m'},
+{m:'DS-2CE10KF0T-FS',form:'bullet',mp:5,fps:20,w:2.5,t:'3K ColorVu, mic'},
+{m:'DS-2CE70KF0T-MFS',form:'turret',mp:5,fps:20,w:2.5,t:'3K ColorVu, mic'},
+{m:'DS-2CE16K0T-LFS',form:'bullet',mp:5,fps:20,w:3.3,t:'3K hybrid light, mic'},
+{m:'DS-2CE76K0T-LMFS',form:'turret',mp:5,fps:20,w:2.9,t:'3K hybrid light, mic'},
+{m:'DS-2CE19H0T-AIT3ZF(C)',form:'vari',mp:5,fps:20,w:8.8,t:'5 MP, motorized zoom'},
+{m:'DS-2CE16U1T-ITF',form:'bullet',mp:8,fps:15,w:5.3,t:'IR 30 m'},
+{m:'DS-2CE76U1T-ITMF',form:'turret',mp:8,fps:15,w:5.3,t:'IR 30 m'},
+{m:'DS-2CE16U7T-ITF',form:'bullet',mp:8,fps:15,w:4.2,t:'ultra low light'},
+{m:'DS-2CE16U0T-LF',form:'bullet',mp:8,fps:15,w:5.4,t:'hybrid light'},
+{m:'DS-2CE19U1T-AIT3ZF',form:'vari',mp:8,fps:15,w:10.8,t:'motorized zoom'}],
+poesw:[
+{m:'DS-3E0105P-E/M(C)',poe:4,w:45,pp:30,up:'10/100 ports, 1 uplink, long range to 300 m'},
+{m:'DS-3E0106P-E/M(B)',poe:4,w:45,pp:30,up:'10/100 ports, 2 uplinks, long range to 300 m'},
+{m:'DS-3E0505P-E(B)',poe:4,w:60,pp:30,up:'gigabit ports, 1 gigabit uplink'},
+{m:'DS-3E0109P-E/M(C)',poe:8,w:80,pp:30,up:'10/100 ports, 1 uplink, long range to 300 m'},
+{m:'DS-3E0310P-E/M(B)',poe:8,w:80,pp:30,up:'10/100 ports, 2 gigabit uplinks, long range to 300 m'},
+{m:'DS-3E0310HP-E(C)',poe:8,w:110,pp:90,up:'10/100 ports, 2 gigabit uplinks, 90 W on ports 1-2, long range to 300 m'},
+{m:'DS-3E1310P-EI (B)',poe:8,w:110,pp:30,up:'10/100 ports, 2 gigabit uplinks, smart managed, long range to 300 m'},
+{m:'DS-3E0510P-E/M(B)',poe:8,w:80,pp:30,up:'gigabit ports, 1 gigabit + 1 SFP uplink'},
+{m:'DS-3E0510P-E(B)',poe:8,w:110,pp:30,up:'gigabit ports, 1 gigabit + 1 SFP uplink'},
+{m:'DS-3E0318P-E/M(C)',poe:16,w:130,pp:30,up:'10/100 ports, 2 gigabit uplinks, long range to 300 m'},
+{m:'DS-3E0318P-E(D)',poe:16,w:230,pp:30,up:'10/100 ports, 2 gigabit combo uplinks, long range to 300 m'},
+{m:'DS-3E1318P-EI (B)',poe:16,w:230,pp:30,up:'10/100 ports, 2 gigabit combo uplinks, smart managed, long range to 300 m'},
+{m:'DS-3E0518P-E/M (B)',poe:16,w:125,pp:30,up:'gigabit ports, 2 SFP uplinks'},
+{m:'DS-3E0518P-E (B)',poe:16,w:230,pp:30,up:'gigabit ports, 1 gigabit + 1 SFP uplink'},
+{m:'DS-3E0326P-E/M(C)',poe:24,w:230,pp:30,up:'10/100 ports, 2 gigabit uplinks, long range to 300 m'},
+{m:'DS-3E0326P-E(D)',poe:24,w:370,pp:30,up:'10/100 ports, 2 gigabit combo uplinks, long range to 300 m'},
+{m:'DS-3E1326P-EI (B)',poe:24,w:370,pp:30,up:'10/100 ports, 2 gigabit combo uplinks, smart managed, long range to 300 m'},
+{m:'DS-3E0526P-E (B)',poe:24,w:370,pp:30,up:'gigabit ports, 1 gigabit + 1 SFP uplink'},
+{m:'DS-3E0528HP-E',poe:24,w:370,pp:90,up:'gigabit ports, 2 gigabit + 2 SFP uplinks, 90 W on ports 1-4, long range to 300 m'}],
+sw:[
+{m:'DS-3E0105D-O',ports:5,d:'10/100, desktop'},
+{m:'DS-3E0108D-O',ports:8,d:'10/100, desktop'},
+{m:'DS-3E0505D-O',ports:5,d:'gigabit, desktop'},
+{m:'DS-3E0508D-O',ports:8,d:'gigabit, desktop'},
+{m:'DS-3E0516R-O',ports:16,d:'gigabit, metal case'},
+{m:'DS-3E0524R-O',ports:24,d:'gigabit, metal case'}],
+mon:[
+{m:'DS-D5019S0-1P0',t:'18.5 in, 1366 × 768',d:'18.5 in monitor, 1366 × 768, HDMI and VGA inputs',w:24},
+{m:'DS-D5022F2-1V2',t:'21.5 in, 1080p',d:'21.5 in monitor, 1080p, HDMI and VGA inputs',w:24},
+{m:'DS-D5024F2-5V2',t:'23.8 in, 1080p',d:'23.8 in monitor, 1080p, HDMI and VGA inputs',w:24},
+{m:'DS-D5027F3-2P2',t:'27 in, 1080p',d:'27 in monitor, 1080p, HDMI and VGA inputs',w:30},
+{m:'DS-D5032F3-1V0S',t:'32 in, 1080p',d:'32 in monitor, 1080p, HDMI and VGA inputs',w:48},
+{m:'DS-D5043U3-1V0S',t:'43 in, 4K',d:'43 in monitor, 4K, HDMI and VGA inputs',w:80},
+{m:'DS-D5055U3-1V0S',t:'55 in, 4K',d:'55 in monitor, 4K, HDMI and VGA inputs',w:120}]
+};
+const ACC={hdd:'3.5 in SATA, rated for 24/7 recording, such as WD Purple or Seagate SkyHawk. Check Hikvision\'s HDD compatibility list',
+coax:'Hikvision only sells a mini RG59 with power pair, DS-1LH1SCAM592C, in 90 m and 180 m rolls',
+cat5e:'Hikvision option: DS-1LN5E-S, 24 AWG solid copper',cat6:'Hikvision option: DS-1LN6-UU, 23 AWG solid copper',
+rj45:{cat5e:'DS-1M5EUA',cat6:'DS-1M6UA'},
+balun:'Hikvision DS-1H18-A video balun',balunSpec:'Passive, BNC to push-pin UTP terminal, video only. Two per camera run',
+psu:'Hikvision\'s own DS-2FA1205-C8 gives 5 A in total, enough for small systems only',
+jbox:{'DS-2CD2043G2-I(U)':'DS-1280ZJ-XS','DS-2CD1043G2-LIU(F)':'DS-1280ZJ-XS','DS-2CE16D0T-IRF(C)':'DS-1280ZJ-XS','DS-2CE76D0T-ITMF(C)':'DS-1280ZJ-XS',
+'DS-2CD1343G2-LIU(F)':'DS-1280ZJ-TR13','DS-2CD1143G2-I':'DS-1280ZJ-DM18','DS-2CD2343G2-I(U)':'DS-1280ZJ-DM8'}};
+
+/* ---------- reference data ---------- */
+const RES=[{v:2,l:'2 MP (1080p)'},{v:4,l:'4 MP (1440p)'},{v:5,l:'5 MP / 3K'},{v:6,l:'6 MP'},{v:8,l:'8 MP (4K)'},{v:12,l:'12 MP'}];
+const CODEC={h264:{l:'H.264'},h264p:{l:'H.264+'},h265:{l:'H.265'},h265p:{l:'H.265+'}};
+const ACT={low:{l:'Low: quiet room, storage',f:.75},med:{l:'Medium: office, shop',f:1},high:{l:'High: street, busy entrance',f:1.25}};
+const FORM={bullet:'bullet',dome:'dome',turret:'turret',vari:'varifocal',ptz:'PTZ'};
+const FPS=[6,8,10,12,15,20,25,30];
+const PSU=[{ch:4,a:5},{ch:9,a:10},{ch:18,a:20},{ch:18,a:30}];
+const HDD=[1,2,3,4,6,8,10,12,14,16,18,20,22,24];
+const UPS=[650,1000,1500,2000,3000,5000,6000,10000];
+const ROLL=305;
+/* Hikvision recommended bit rates, kbps. Columns: 25-30 fps, 20 fps, 12.5-15 fps, 10 fps. */
+const RATE={
+2:{h264:[4096,3072,2048,1536],h265:[2048,1536,1024,768],h264p:[2048,1856,1440,1136],h265p:[1440,1136,832,648]},
+4:{h264:[8192,6144,4096,3072],h265:[4096,3072,2048,1536],h264p:[4096,3072,2048,1856],h265p:[2048,1856,1440,1136]},
+5:{h264:[9216,6912,4608,3456],h265:[4608,3456,2304,1728],h264p:[4608,3456,2304,1928],h265p:[2304,1928,1544,1250]},
+6:{h264:[10240,7680,5120,3840],h265:[5120,3840,2560,1920],h264p:[5120,3840,2560,2000],h265p:[2560,2000,1648,1364]},
+8:{h264:[16384,12288,8192,6144],h265:[8192,6144,4096,3072],h264p:[8192,6144,4096,3072],h265p:[4096,3072,2048,1856]},
+12:{h264:[20480,15360,10240,7680],h265:[10240,7680,5120,3840],h264p:[10240,7680,5120,3840],h265p:[5120,3840,2560,2000]}};
+function hikRate(res,codec,fps){
+  const k=Object.keys(RATE).map(Number).find(k=>k>=res)||12, r=RATE[k][codec];
+  return fps>=25?r[0]:fps>=20?r[1]:fps>=12?r[2]:r[3]*Math.min(1,fps/10);
+}
+const CUSTOM={ip:{m:'custom',custom:1,form:'bullet',mp:12,fps:30,w:6,poe:'af',codecs:ALLC},analog:{m:'custom',custom:1,form:'bullet',mp:8,fps:30,w:5}};
+
+const EMPTY={sys:'ip',ippower:'poe',acable:'coax',apower:'central',utp:'cat6',recorder:'',recQty:1,cams:[],drives:[],switches:[],
+  raid:'none',target:30,slack:10,spare:10,monitor:'',ups:false,jbox:false,conduit:false,conduitPct:50};
+const EXAMPLE={sys:'ip',recorder:'DS-7616NI-K2/16P/4K',ups:true,jbox:true,
+  cams:[{id:1,model:'DS-2CD2043G2-I(U)',name:'Entrance',qty:2,res:4,fps:15,codec:'h265',act:'high',mode:'cont',hours:24,motion:30,len:25,ovr:0,w:0},
+        {id:2,model:'DS-2CD1343G2-LIU(F)',name:'Warehouse',qty:6,res:4,fps:15,codec:'h265',act:'med',mode:'cont',hours:24,motion:30,len:45,ovr:0,w:0},
+        {id:3,model:'DS-2CD2083G2-I(U)',name:'Parking',qty:4,res:8,fps:15,codec:'h265',act:'med',mode:'cont',hours:24,motion:30,len:60,ovr:0,w:0}],
+  drives:[{id:1,tb:6,qty:2}]};
+let state;
+
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nf=(x,d=0)=>isFinite(x)?x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d}):'–';
+const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+const pl=(n,w)=>n+' '+w+(n===1?'':'s');
+const sel=(id,attr,opts,val,ph)=>`<select id="${id}" ${attr}>${ph?`<option value="">${ph}</option>`:''}${opts.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(val)?' selected':''}>${esc(l)}</option>`).join('')}</select>`;
+const num=(id,attr,val,min,max,step=1)=>`<input type="number" id="${id}" ${attr} value="${val}" min="${min}" max="${max}" step="${step}" inputmode="decimal">`;
+const fld=(label,ctrl,cls='',hint='')=>`<label class="f ${cls}"><span>${label}</span>${ctrl}${hint?`<small>${hint}</small>`:''}</label>`;
+const raidName=r=>r.toUpperCase().replace('RAID','RAID ');
+
+/* ---------- lookups ---------- */
+const recList=()=>state.sys==='ip'?CAT.nvr:CAT.dvr;
+const camList=()=>state.sys==='ip'?CAT.ipcam:CAT.tvicam;
+const findRec=()=>recList().find(r=>r.m===state.recorder)||null;
+const findCam=g=>g.model==='custom'?CUSTOM[state.sys]:camList().find(c=>c.m===g.model)||null;
+const findSw=m=>CAT.poesw.find(x=>x.m===m)||CAT.sw.find(x=>x.m===m)||null;
+const camName=g=>g.model==='custom'?'Other camera':'Hikvision '+g.model;
+const camWatt=g=>{const c=findCam(g);return c.custom&&g.w>0?g.w:c.w};
+function dvrFps(rec,res){ const k=Object.keys(rec.fps).map(Number).sort((a,b)=>a-b).find(k=>k>=res); return k?rec.fps[k]:0; }
+function recSpec(r){
+  if(!r) return '';
+  if(state.sys==='ip') return `${r.ch} channels · ${r.bw} Mbps incoming · up to ${r.mp} MP · ${pl(r.bays,'bay')}, ${r.tb} TB each`+(r.poe?` · ${r.poe} PoE ports, ${r.poeW} W`:' · no PoE ports');
+  const top=Math.max(...Object.keys(r.fps).map(Number));
+  return `${r.ch} channels · up to ${top} MP at ${r.fps[top]} fps · ${pl(r.bays,'bay')}, ${r.tb} TB each`;
+}
+
+/* ---------- model ---------- */
+function bitrate(g){ // kbps per camera
+  if(g.ovr>0) return g.ovr;
+  const c=findCam(g), rec=findRec(); let fps=g.fps;
+  if(state.sys==='analog'&&rec){ const f=dvrFps(rec,g.res); if(f) fps=Math.min(fps,f); }
+  let b=Math.round(hikRate(g.res,g.codec,fps)*ACT[g.act].f);
+  if(c&&c.kb) b=Math.min(b,c.kb);
+  return b;
+}
+const duty=g=>Math.min(24,Math.max(0,g.hours))/24*(g.mode==='motion'?Math.min(100,Math.max(0,g.motion))/100:1);
+const gbDay=g=>bitrate(g)*0.0108*duty(g)*g.qty; // kbps -> GB/day
+const raidOk=(n,raid)=>raid==='none'||(raid==='raid1'&&n>=2&&n%2===0)||(raid==='raid5'&&n>=3)||(raid==='raid6'&&n>=4);
+const raidData=(n,raid)=>raid==='raid1'?Math.floor(n/2):raid==='raid5'?n-1:raid==='raid6'?n-2:n;
+function pickPSU(n,amps){
+  const p=PSU.find(p=>p.ch>=n&&p.a>=amps);
+  if(p) return {p,count:1};
+  return {p:PSU[3],count:Math.max(Math.ceil(n/18),Math.ceil(amps/30))};
+}
+function distLimit(s,g){
+  if(s.sys==='ip') return 100;
+  const k=g.res<=2?0:g.res<=5?1:2;
+  return (s.acable==='coax'?DIST.coax:DIST.utp)[k];
+}
+const DIST={coax:[500,400,300],utp:[250,200,150]}; // m, for up to 2 MP, up to 5 MP, 8 MP
+const utpName=s=>s.utp==='cat6'?'Cat6':'Cat5e';
+function cableShort(s){ return s.sys==='analog'&&s.acable==='coax'?(s.apower==='central'?'RG59 Siamese':'RG59 coax'):utpName(s); }
+function cableName(s){
+  if(s.sys==='analog'&&s.acable==='coax') return s.apower==='central'?'RG59 Siamese cable (coax + 18/2 power)':'RG59 coax cable';
+  return utpName(s)+' UTP cable';
+}
+function compute(s){
+  const ip=s.sys==='ip', rec=findRec(), rq=Math.max(1,Math.round(s.recQty)||1);
+  const G=s.cams.filter(g=>g.qty>0&&findCam(g));
+  const n=sum(G,g=>g.qty), kbps=sum(G,g=>bitrate(g)*g.qty), gbd=sum(G,gbDay), camW=sum(G,g=>g.qty*camWatt(g));
+  // drives
+  const D=s.drives.filter(d=>d.qty>0), nDrv=sum(D,d=>d.qty), minTB=D.length?Math.min(...D.map(d=>d.tb)):0, bigTB=D.length?Math.max(...D.map(d=>d.tb)):0;
+  const rOk=raidOk(nDrv,s.raid)&&(s.raid==='none'||!rec||!!rec.raid);
+  const rawTB=s.raid==='none'||!rOk?sum(D,d=>d.tb*d.qty):raidData(nDrv,s.raid)*minTB;
+  const usable=rawTB*950, days=gbd>0?usable/gbd:Infinity, needGB=gbd*s.target;
+  // network and power
+  const SWS=s.switches.map(x=>({sw:findSw(x.model),qty:Math.max(0,x.qty)})).filter(x=>x.sw&&x.qty>0);
+  const swPoePorts=sum(SWS,x=>(x.sw.poe||0)*x.qty), swBudget=sum(SWS,x=>(x.sw.poe?x.sw.w:0)*x.qty), swPorts=sum(SWS,x=>(x.sw.poe||x.sw.ports)*x.qty), swCount=sum(SWS,x=>x.qty);
+  const nvrPoe=ip&&rec?rec.poe*rq:0, nvrBudget=ip&&rec?rec.poeW*rq:0;
+  const centralPower=ip?s.ippower==='poe':s.apower==='central';
+  const psu=!ip&&centralPower&&n?pickPSU(n,camW/12*1.25):null;
+  // cable
+  const runM=sum(G,g=>g.qty*g.len), cableM=runM*(1+s.slack/100), rolls=Math.ceil(cableM/ROLL);
+  // UPS
+  const mon=CAT.mon.find(m=>m.m===s.monitor)||null;
+  const loadW=(rec?rec.w*rq:0)+nDrv*8+(centralPower?camW/.85:0)+swCount*8+(mon?mon.w:0)+10;
+  const va=loadW/.6*1.25, upsVA=UPS.find(u=>u>=va)||UPS[UPS.length-1];
+  return {ip,rec,rq,G,n,kbps,gbd,camW,D,nDrv,minTB,bigTB,rOk,usable,days,needGB,SWS,swPoePorts,swBudget,swPorts,swCount,nvrPoe,nvrBudget,centralPower,psu,
+          runM,cableM,rolls,mon,loadW,upsVA,recName:ip?'NVR':'DVR',bays:rec?rec.bays*rq:0};
+}
+function suggestRec(s,c){
+  if(!c.n) return null;
+  const top=Math.max(...c.G.map(g=>g.res)), L=recList();
+  const base=r=>r.ch>=c.n&&(c.ip?r.bw>=c.kbps/1000*1.1&&r.mp>=top:c.G.every(g=>dvrFps(r,g.res)>0));
+  const wantPoe=c.ip&&s.ippower==='poe'&&!c.swPoePorts;
+  return (wantPoe&&L.find(r=>base(r)&&r.poe>=c.n))||L.find(r=>base(r)&&(!c.ip||wantPoe||!r.poe))||L.find(base)||null;
+}
+
+/* ---------- checks ---------- */
+function checks(s,c){
+  const k=[], add=(lvl,t,d)=>k.push({lvl,t,d}), rec=c.rec;
+  if(!rec){ const sg=suggestRec(s,c); add('todo','Choose a recorder',sg?`For these cameras, ${sg.m} is the smallest catalog ${c.recName} that fits. Pick it in the Recorder panel.`:c.n?`No single catalog ${c.recName} fits these cameras. Pick the largest model and raise the quantity.`:`Pick a Hikvision ${c.recName} in the Recorder panel.`); }
+  if(!c.n) add('todo','Add cameras','Use Add camera, then choose a model, quantity and cable run for each location.');
+  if(!c.nDrv) add('todo','Add hard drives',c.gbd>0?`These cameras write about ${nf(c.gbd)} GB per day, so ${s.target} days needs ${nf(c.needGB/1000,1)} TB.`:'Use Add drive, or pick a row in the retention table once cameras are in.');
+  if(rec&&c.n){
+    const cap=rec.ch*c.rq;
+    add(c.n>cap?'bad':'ok',`${c.n} cameras on ${cap} channels`,c.n>cap?`${rec.m} takes ${rec.ch} cameras. Choose a larger recorder or raise the quantity.`:`${c.rq>1?c.rq+' × ':''}${rec.m} has room for ${cap-c.n} more.`);
+    if(c.ip){
+      const mb=c.kbps/1000, bw=rec.bw*c.rq, l=mb>bw?'bad':mb>bw*.8?'warn':'ok';
+      add(l,`Incoming bandwidth ${nf(mb,1)} of ${bw} Mbps`,l==='ok'?'Within what the recorder accepts.':'Lower the bitrate or choose a recorder with more incoming bandwidth.');
+      for(const g of c.G) if(g.res>rec.mp) add('bad',`${g.name}: ${g.res} MP is above the recorder's limit`,`${rec.m} records up to ${rec.mp} MP per channel.`);
+    } else {
+      for(const g of c.G){ const f=dvrFps(rec,g.res);
+        if(!f) add('bad',`${g.name}: ${g.res} MP is not supported`,`${rec.m} does not record ${g.res} MP analog cameras.`);
+        else if(g.fps>f) add('warn',`${g.name}: recorded at ${f} fps, not ${g.fps}`,`${rec.m} records ${g.res} MP at up to ${f} fps. The estimate uses ${f} fps.`); }
+    }
+  }
+  if(c.n&&c.nDrv){
+    const st=c.days>=s.target?'ok':c.days>=s.target*.8?'warn':'bad';
+    add(st,`Retention ${nf(c.days,1)} days against a ${s.target}-day target`,st==='ok'?`${nf(c.usable/1000,1)} TB usable covers the ${nf(c.needGB/1000,1)} TB needed.`:`You need ${nf(c.needGB/1000,1)} TB usable and have ${nf(c.usable/1000,1)} TB. Add drives, pick a larger size, or lower bitrate, frame rate or recording hours.`);
+  }
+  if(c.nDrv){
+    if(!raidOk(c.nDrv,s.raid)) add('bad','RAID level does not fit the drive count','RAID 1 needs an even number of drives, RAID 5 at least 3, RAID 6 at least 4. Retention is shown without RAID.');
+    else if(s.raid!=='none'&&rec&&!rec.raid) add('bad',`${rec.m} has no RAID`,'Set redundancy to None or choose a recorder with RAID. Retention is shown without RAID.');
+    if(rec){
+      if(c.nDrv>c.bays) add('bad',`${c.nDrv} drives will not fit`,`${rec.m} has ${pl(rec.bays,'bay')}. Use fewer, larger drives or a recorder with more bays.`);
+      else add('ok',`${c.nDrv} of ${pl(c.bays,'drive bay')} used`,s.raid!=='none'&&c.rOk?`${raidName(s.raid)} keeps recording if a drive fails.`:'No redundancy. A drive failure loses the footage on that drive.');
+      if(c.bigTB>rec.tb) add('bad',`${c.bigTB} TB drives are too large`,`${rec.m} accepts up to ${rec.tb} TB per bay.`);
+    }
+  }
+  if(c.ip&&c.n){
+    if(s.ippower==='poe'){
+      const ports=c.nvrPoe+c.swPoePorts, budget=c.nvrBudget+c.swBudget, need=c.camW*1.2;
+      if(rec||c.swPoePorts){
+        add(c.n>ports?'bad':'ok',`${c.n} cameras on ${ports} PoE ports`,c.n>ports?`Add a PoE switch for the other ${c.n-ports}, or choose a recorder with more PoE ports.`:`${c.nvrPoe} on the recorder and ${c.swPoePorts} on switches.`);
+        if(ports) add(need>budget?'bad':'ok',`PoE load ${nf(need)} of ${nf(budget)} W`,`Cameras draw up to ${nf(c.camW)} W. Checked with 20% headroom against the combined budget, so also check each device on its own.`);
+      }
+      const hi=c.G.filter(g=>findCam(g).poe==='at');
+      if(hi.length&&rec&&rec.poe&&rec.std==='af'&&c.nvrPoe) add('warn','Some cameras need PoE+ (802.3at)',`${hi.map(g=>g.name).join(', ')}: the recorder's ports are 802.3af. Put these on a PoE+ switch.`);
+    } else {
+      const ports=c.nvrPoe+c.swPorts;
+      if(rec||c.swPorts) add(c.n>ports?'bad':'ok',`${c.n} cameras on ${ports} network ports`,c.n>ports?'Add a switch so every camera has a port.':'Each camera also needs a 12 V adapter and an outlet nearby.');
+    }
+  }
+  if(c.psu) add('ok',`12 V supply: ${c.psu.count} × ${c.psu.p.ch}-output ${c.psu.p.a} A box`,`Cameras draw about ${nf(c.camW/12,1)} A in total. Sized with 25% headroom.`);
+  let cableIssue=false;
+  for(const g of c.G){
+    const lim=distLimit(s,g);
+    if(g.len>lim){ cableIssue=true; add('bad',`${g.name}: ${g.len} m run is too long`,c.ip?'Ethernet is limited to 100 m. Add a switch midway, use a switch with extend mode, or use fiber.':`Typical limit for ${g.res} MP over this cable is ${lim} m. Use better coax, a lower resolution, or an active balun.`); }
+    if(!c.ip&&s.apower==='central'){
+      const r=s.acable==='coax'?.021:(s.utp==='cat6'?.033:.042);
+      const drop=2*g.len*(camWatt(g)/12)*r, pct=drop/12*100;
+      if(pct>10){ cableIssue=true; add(pct>20?'bad':'warn',`${g.name}: 12 V drops ${nf(drop,1)} V over ${g.len} m`,`The camera would get about ${nf(12-drop,1)} V. Power it from an adapter near the camera, or use thicker power wire.`); }
+    }
+  }
+  if(c.n&&!cableIssue) add('ok','Cable runs are within limits','Every run is inside the distance and voltage limits for this wiring.');
+  return k;
+}
+
+/* ---------- materials ---------- */
+function materials(s,c){
+  const rows=[], add=(cat,item,spec,qty,unit)=>rows.push({cat,item,spec,qty,unit});
+  const sp=q=>Math.ceil(q*(1+s.spare/100)), n=c.n, cat=utpName(s);
+  for(const g of c.G){ const cm=findCam(g); add('Cameras',camName(g),`${g.res} MP ${FORM[cm.form]}, for ${g.name}`,g.qty,'pc'); }
+  if(c.rec) add('Recording','Hikvision '+c.rec.m,recSpec(c.rec),c.rq,'pc');
+  for(const d of c.D) add('Recording',`Surveillance hard drive ${d.tb} TB`,ACC.hdd+(s.raid!=='none'&&c.rOk?', set up as '+raidName(s.raid):''),d.qty,'pc');
+  if(c.mon){ add('Recording',(c.mon.g?'':'Hikvision ')+c.mon.m,c.mon.d,1,'pc'); add('Recording','HDMI cable','1.5 to 3 m, recorder to monitor',1,'pc'); }
+  if(n){
+    add('Cabling',cableName(s),`${nf(c.cableM)} m needed, including ${s.slack}% slack. ${(s.sys==='analog'&&s.acable==='coax')?ACC.coax:ACC[s.utp]}`,c.rolls,'305 m roll');
+    if(c.ip){
+      add('Connectors',`RJ45 plug, ${cat}`,`2 per camera run, plus ${s.spare}% spare. Hikvision option: ${ACC.rj45[s.utp]}`,sp(2*n),'pc');
+      add('Connectors','RJ45 strain-relief boot','One per plug',sp(2*n),'pc');
+    } else if(s.acable==='coax'){
+      add('Connectors','BNC male connector for RG59','Compression or crimp type, 2 per camera, plus spare',sp(2*n),'pc');
+      if(s.apower==='central') add('Connectors','DC power plug, male 5.5 × 2.1 mm','Screw-terminal type, camera end of the power pair',sp(n),'pc');
+    } else {
+      if(s.apower==='central'){ add('Connectors','Passive HD video + power balun','BNC and DC leads, one at each end of the run',sp(n),'pair');
+        add('Connectors','DC power pigtail, male 5.5 × 2.1 mm','Power supply box to the recorder-side balun',sp(n),'pc'); }
+      else add('Connectors',ACC.balun,ACC.balunSpec,sp(n),'pair');
+    }
+  }
+  if(c.rec||c.swCount) add('Cabling',`${cat} patch cord`,'1 to 2 m, recorder to router'+(c.swCount?' and switch to recorder':''),(c.rec?c.rq:0)+c.swCount,'pc');
+  for(const x of c.SWS) add('Network',(x.sw.g?'':'Hikvision ')+x.sw.m,x.sw.poe?`${x.sw.poe} PoE ports, ${x.sw.w} W budget, ${x.sw.up}`:`${x.sw.ports} ports, ${x.sw.d}`,x.qty,'pc');
+  if(c.psu) add('Power',`12 V DC power supply box, ${c.psu.p.ch} outputs, ${c.psu.p.a} A`,'Fused outputs, mounted near the recorder. '+ACC.psu,c.psu.count,'pc');
+  if(!c.centralPower) for(const g of c.G){ const w=camWatt(g); add('Power',`12 V DC adapter, ${w<=10?'1':w<=20?'2':'3'} A`,`For ${g.name}. Needs an outlet near each camera`,g.qty,'pc'); }
+  if(s.ups&&(c.rec||n)) add('Power',`UPS ${nf(c.upsVA)} VA`,`Backs up about ${nf(c.loadW)} W: recorder, drives`+(c.centralPower&&n?', cameras':'')+(c.swCount?', switches':'')+(c.mon?', monitor':'')+', router',1,'pc');
+  if(c.rec) add('Power','Surge-protected power strip','For recorder, monitor and power supplies',1,'pc');
+  if(s.jbox) for(const g of c.G){ const cm=findCam(g); const jb=ACC.jbox[g.model]; add('Mounting',jb?'Hikvision '+jb+' junction box':'Junction box or bracket',jb?`Listed for ${g.model}`:`To suit ${g.model==='custom'?g.name:g.model}. Check the camera datasheet for the matching box`,g.qty,'pc'); }
+  const inC=s.conduit?c.runM*s.conduitPct/100:0;
+  if(s.conduit&&n) add('Mounting','PVC conduit 20 mm, 3 m length',`${s.conduitPct}% of cable runs. Fewer if cables share a conduit`,Math.ceil(inC/3),'pc');
+  if(c.runM-inC>0) add('Mounting','Cable clips','About one every 0.5 m of exposed cable',Math.ceil((c.runM-inC)*2/100),'pack of 100');
+  return rows;
+}
+
+/* ---------- diagram ---------- */
+function diagram(s,c){
+  const G=c.G, RH=58, top=40, nR=Math.max(1,G.length);
+  const cy=Math.max(top+nR*RH/2,132), H=Math.max(cy+nR*RH/2+12,cy+124), W=954;
+  const camX=14,camW=200,tx=340,hubX=386,hubW=144,recX=584,recW=170,rx=802,rw=138;
+  const rowY=i=>cy-nR*RH/2+i*RH+RH/2;
+  const o=[];
+  const box=(x,y,w,h,t1,t2,cls='d-box')=>o.push(`<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/><text class="${cls==='d-ghost'?'d-s':'d-t'}" x="${x+w/2}" y="${y+h/2-(t2?3:-4)}" text-anchor="middle">${esc(t1)}</text>`+(t2?`<text class="d-s" x="${x+w/2}" y="${y+h/2+13}" text-anchor="middle">${esc(t2)}</text>`:''));
+  const cut=(t,m)=>t.length>m?t.slice(0,m-1)+'…':t;
+  const local=!c.centralPower, mid=(camX+camW+tx)/2;
+  if(!G.length) box(camX,cy-22,camW,44,'No cameras yet','','d-ghost');
+  G.forEach((g,i)=>{
+    const y=rowY(i);
+    o.push(`<rect class="d-box" x="${camX}" y="${y-22}" width="${camW}" height="44" rx="4"/>`,
+      `<rect class="d-ico" x="${camX+9}" y="${y-8}" width="18" height="13" rx="2"/><circle class="d-ico" cx="${camX+18}" cy="${y-1.5}" r="3.5"/><path class="d-ico" d="M${camX+27},${y-4} l6,-3 v11 l-6,-3"/>`,
+      `<text class="d-t" x="${camX+42}" y="${y-3}">${esc(cut(g.name,16))} × ${g.qty}</text>`,
+      `<text class="d-s" x="${camX+42}" y="${y+13}">${esc(cut(g.model==='custom'?g.res+' MP camera':g.model,22))}</text>`,
+      `<path class="d-data" d="M${camX+camW},${y} H${tx}"/>`,
+      `<text class="d-s" x="${mid}" y="${y-6}" text-anchor="middle">${g.len} m</text>`);
+    if(local) o.push(`<text class="d-plbl" x="${mid}" y="${y+15}" text-anchor="middle">12 V adapter</text>`);
+  });
+  const conn=c.ip?'RJ45 each end':s.acable==='coax'?'BNC each end':'balun each end';
+  if(G.length) o.push(`<text class="d-lbl" x="${mid+34}" y="${rowY(0)-31}" text-anchor="middle">${cableShort(s)} · ${conn}</text>`);
+  if(G.length>1) o.push(`<path class="d-data" d="M${tx},${rowY(0)} V${rowY(G.length-1)}"/>`);
+  const swLabel=c.SWS.length?(c.SWS[0].qty>1?c.SWS[0].qty+' × ':'')+c.SWS[0].sw.m:'';
+  const swSub=c.SWS.length>1?`and ${c.SWS.length-1} more model${c.SWS.length>2?'s':''}`:c.SWS.length?(c.SWS[0].sw.poe?(s.ippower==='poe'?'data + PoE power':'data only'):'data only'):'';
+  const inline=c.ip&&c.SWS.length&&!c.nvrPoe, side=c.psu||(c.ip&&c.SWS.length&&c.nvrPoe);
+  if(G.length){
+    if(inline){
+      o.push(`<path class="d-data" d="M${tx},${cy} H${hubX}"/><path class="d-data" d="M${hubX+hubW},${cy} H${recX}"/>`,
+        `<text class="d-s" x="${(hubX+hubW+recX)/2}" y="${cy-6}" text-anchor="middle">uplink</text>`);
+      box(hubX,cy-26,hubW,52,swLabel,swSub);
+    } else {
+      o.push(`<path class="d-data" d="M${tx},${cy} H${recX}"/>`);
+      if(side){
+        const hy=cy+56, jx=tx+24;
+        o.push(`<circle class="d-dot" cx="${jx}" cy="${cy}" r="3.5"/>`);
+        if(c.psu){ o.push(`<path class="d-pwr" d="M${jx},${cy} V${hy+26} H${hubX}"/>`);
+          box(hubX,hy,hubW,52,'12 V supply box',(c.psu.count>1?c.psu.count+' × ':'')+c.psu.p.ch+' outputs, '+c.psu.p.a+' A'); }
+        else { o.push(`<path class="d-data" d="M${jx},${cy} V${hy+26} H${hubX}"/><path class="d-data" d="M${hubX+hubW},${hy+26} H${recX+recW/2} V${cy+34}"/>`);
+          box(hubX,hy,hubW,52,swLabel,swSub); }
+      }
+    }
+  }
+  if(c.rec){
+    o.push(`<rect class="d-rec" x="${recX}" y="${cy-34}" width="${recW}" height="68" rx="5"/>`,
+      `<text class="d-t" x="${recX+recW/2}" y="${cy-13}" text-anchor="middle">${c.rq>1?c.rq+' × ':''}${esc(c.rec.m)}</text>`,
+      `<text class="d-s" x="${recX+recW/2}" y="${cy+4}" text-anchor="middle">${c.rec.ch}-channel ${c.recName} · ${c.nDrv?c.D.map(d=>d.qty+' × '+d.tb+' TB').join(' + '):'no drives'}</text>`,
+      `<text class="d-lbl" x="${recX+recW/2}" y="${cy+21}" text-anchor="middle">${c.n&&c.nDrv?'about '+nf(c.days,0)+' days':'retention not set'}</text>`);
+  } else box(recX,cy-34,recW,68,'No recorder yet','','d-ghost');
+  const re=recX+recW, mx=re+16;
+  if(c.mon){ o.push(`<path class="d-data" d="M${re},${cy-16} H${mx} V${cy-70} H${rx}"/><text class="d-s" x="${mx+4}" y="${cy-76}">HDMI</text>`); box(rx,cy-92,rw,44,c.mon.m,'monitor'); }
+  o.push(`<path class="d-data" d="M${re},${cy} H${rx}"/><text class="d-s" x="${(re+rx)/2}" y="${cy-6}" text-anchor="middle">LAN</text>`); box(rx,cy-22,rw,44,'Router','remote viewing');
+  if(s.ups){ o.push(`<path class="d-pwr" d="M${re},${cy+16} H${mx} V${cy+70} H${rx}"/><text class="d-plbl" x="${mx+4}" y="${cy+86}">AC</text>`); box(rx,cy+48,rw,44,'UPS '+nf(c.upsVA)+' VA','backup power'); }
+  const label=c.n?`${c.n} cameras wired with ${cableShort(s)} to ${c.rec?c.rec.m:'a recorder not yet chosen'}`:'Empty system: no cameras added yet';
+  return `<svg class="dia" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${o.join('')}</svg>`;
+}
+function caption(s,c){
+  if(!c.n) return 'The diagram fills in as you add a recorder and cameras.';
+  let t;
+  if(c.ip){
+    t=s.ippower==='poe'?'Each camera gets one UTP cable with an RJ45 plug at each end, into a PoE port on the recorder or a PoE switch. That one cable carries both video and power.'
+     :'Each camera gets one UTP cable with RJ45 plugs for video, and a 12 V adapter plugged in near the camera.';
+  } else if(s.acable==='coax'){
+    t=s.apower==='central'?'Each camera gets one RG59 Siamese cable. The coax takes a BNC connector at each end and goes to the DVR. The attached power pair splits off at the recorder end to the 12 V supply box.'
+     :'Each camera gets one RG59 coax with a BNC connector at each end, and a 12 V adapter plugged in near the camera.';
+  } else {
+    t=s.apower==='central'?'Each camera gets one UTP cable with a video and power balun at each end. One pair carries video to the DVR. The other pairs carry 12 V from the supply box.'
+     :'Each camera gets one UTP cable with a video balun at each end, and a 12 V adapter plugged in near the camera.';
+  }
+  return t+' Cable lengths are the average run per camera at each location.';
+}
+
+/* ---------- render ---------- */
+function camSelect(g){
+  const L=camList(), mps=[...new Set(L.map(c=>c.mp))].sort((a,b)=>a-b);
+  return `<select id="c${g.id}-model" data-c="cams" data-i="${g.id}" data-f="model"><option value="">Choose a camera model</option>`+
+    mps.map(mp=>`<optgroup label="${mp} MP">`+L.filter(c=>c.mp===mp).map(c=>`<option value="${esc(c.m)}"${c.m===g.model?' selected':''}>${esc(c.m)} · ${FORM[c.form]}${c.t?' · '+esc(c.t):''}</option>`).join('')+'</optgroup>').join('')+
+    `<option value="custom"${g.model==='custom'?' selected':''}>Other model (enter specs)</option></select>`;
+}
+function renderInputs(){
+  const s=state, ip=s.sys==='ip', keep=document.activeElement&&document.activeElement.id, rec=findRec();
+  const showUtp=ip||s.acable==='utp';
+  let h=`<section class="panel"><h2>System</h2>
+    <div class="seg" role="radiogroup" aria-label="System type">
+      <label><input type="radio" name="sys" id="sys-ip" data-k="sys" value="ip"${ip?' checked':''}><span>IP<small>NVR, network cameras</small></span></label>
+      <label><input type="radio" name="sys" id="sys-analog" data-k="sys" value="analog"${ip?'':' checked'}><span>Turbo HD analog<small>DVR, coax or baluns</small></span></label>
+    </div>
+    <div class="grid">
+      ${ip?fld('Camera power',sel('ippower','data-k="ippower"',[['poe','PoE over the network cable'],['adapter','12 V adapter at each camera']],s.ippower))
+          :fld('Cable',sel('acable','data-k="acable"',[['coax','RG59 coax with BNC connectors'],['utp','UTP cable with video baluns']],s.acable))}
+      ${ip?'':fld('Camera power',sel('apower','data-k="apower"',[['central','12 V supply box at recorder'],['adapter','12 V adapter at each camera']],s.apower))}
+      ${showUtp?fld('UTP cable grade',sel('utp','data-k="utp"',[['cat5e','Cat5e'],['cat6','Cat6']],s.utp)):''}
+    </div></section>`;
+  h+=`<section class="panel"><h2>Recorder</h2><div class="row">
+      ${fld(ip?'Hikvision NVR':'Hikvision Turbo HD DVR',sel('recorder','data-k="recorder"',recList().map(r=>[r.m,`${r.m} · ${r.ch}-ch${r.t?' · '+r.t:''}`]),s.recorder,'Choose a recorder'))}
+      ${fld('Quantity',num('recQty','data-k="recQty"',s.recQty,1,16),'q')}</div>
+      <p class="gstat after" id="recspec"></p><div id="recsug"></div></section>`;
+  h+=`<section class="panel"><h2>Cameras <button type="button" data-add="cams">Add camera</button></h2>`;
+  if(!s.cams.length) h+=`<p class="empty">No cameras yet. Use Add camera and choose a model for each location.</p>`;
+  for(const g of s.cams){
+    const cm=findCam(g), a=f=>`data-c="cams" data-i="${g.id}" data-f="${f}"`, id=f=>`c${g.id}-${f}`;
+    h+=`<div class="group"><div class="head">${fld('Model',camSelect(g))}
+        <button type="button" class="del" data-del="cams:${g.id}" aria-label="Remove ${esc(g.name)}">Remove</button></div>`;
+    if(cm){
+      const resO=RES.filter(r=>r.v<=cm.mp&&(ip||(r.v!==6&&r.v!==12))).map(r=>[r.v,r.l]);
+      const fpsO=[...new Set([...FPS.filter(f=>f<=cm.fps),cm.fps])].map(f=>[f,f+' fps']);
+      const codO=(cm.codecs||ALLC).map(k=>[k,k==='h265p'&&!ip?'H.265 Pro+':CODEC[k].l]);
+      h+=`<div class="head">${fld('Location',`<input type="text" id="${id('name')}" ${a('name')} value="${esc(g.name)}" maxlength="24">`)}${fld('Cameras',num(id('qty'),a('qty'),g.qty,0,256),'q')}</div>
+      <div class="grid">
+        ${fld('Resolution',sel(id('res'),a('res'),resO,g.res))}
+        ${fld('Frame rate',sel(id('fps'),a('fps'),fpsO,g.fps))}
+        ${fld(ip?'Compression':'Compression on the DVR',sel(id('codec'),a('codec'),codO,g.codec))}
+        ${fld('Scene activity',sel(id('act'),a('act'),Object.entries(ACT).map(([k,v])=>[k,v.l]),g.act))}
+        ${fld('Recording',sel(id('mode'),a('mode'),[['cont','Continuous'],['motion','Motion only']],g.mode))}
+        ${fld('Hours per day',num(id('hours'),a('hours'),g.hours,1,24))}
+        ${g.mode==='motion'?fld('Motion, % of the time',num(id('motion'),a('motion'),g.motion,1,100)):''}
+        ${fld('Cable run per camera, m',num(id('len'),a('len'),g.len,1,1000))}
+        ${fld('Bitrate override, kbps',num(id('ovr'),a('ovr'),g.ovr||'',0,50000,64),'','Leave empty to estimate')}
+        ${cm.custom?fld('Power draw, W',num(id('w'),a('w'),g.w||cm.w,1,90)):''}
+      </div><p class="gstat" id="gs-${g.id}"></p>`;
+    }
+    h+=`</div>`;
+  }
+  h+=`</section>`;
+  h+=`<section class="panel"><h2>Hard drives <button type="button" data-add="drives">Add drive</button></h2>`;
+  if(!s.drives.length) h+=`<p class="empty">No drives yet. Use Add drive, or pick a size from the retention table.</p>`;
+  for(const d of s.drives) h+=`<div class="row">${fld('Surveillance drive size',sel(`d${d.id}-tb`,`data-c="drives" data-i="${d.id}" data-f="tb"`,HDD.map(t=>[t,t+' TB'+(rec&&t>rec.tb?' (over recorder limit)':'')]),d.tb))}
+      ${fld('Quantity',num(`d${d.id}-qty`,`data-c="drives" data-i="${d.id}" data-f="qty"`,d.qty,0,24),'q')}
+      <button type="button" class="del" data-del="drives:${d.id}" aria-label="Remove drive">Remove</button></div>`;
+  h+=`<div class="grid after">
+      ${fld('Redundancy',sel('raid','data-k="raid"',[['none','None'],['raid1','RAID 1 (mirror)'],['raid5','RAID 5'],['raid6','RAID 6']],s.raid))}
+      ${fld('Retention target, days',num('target','data-k="target"',s.target,1,365))}
+    </div></section>`;
+  if(ip){
+    h+=`<section class="panel"><h2>Network switches <button type="button" data-add="switches">Add switch</button></h2>`;
+    if(!s.switches.length) h+=`<p class="empty">No switches. Add one when the recorder has no PoE ports, or not enough of them.</p>`;
+    for(const x of s.switches){ const sw=findSw(x.model);
+      h+=`<div class="row"><label class="f"><span>Model</span><select id="s${x.id}-model" data-c="switches" data-i="${x.id}" data-f="model"><option value="">Choose a switch</option>
+        <optgroup label="PoE switches">${CAT.poesw.map(w=>`<option value="${esc(w.m)}"${w.m===x.model?' selected':''}>${esc(w.m)} · ${w.poe} PoE, ${w.w} W</option>`).join('')}</optgroup>
+        <optgroup label="Plain switches">${CAT.sw.map(w=>`<option value="${esc(w.m)}"${w.m===x.model?' selected':''}>${esc(w.m)} · ${w.ports} ports</option>`).join('')}</optgroup></select>
+        ${sw?`<small>${sw.poe?`${sw.poe} PoE ports, up to ${sw.pp} W each · ${sw.up}`:sw.d}</small>`:''}</label>
+      ${fld('Quantity',num(`s${x.id}-qty`,`data-c="switches" data-i="${x.id}" data-f="qty"`,x.qty,0,24),'q')}
+      <button type="button" class="del" data-del="switches:${x.id}" aria-label="Remove switch">Remove</button></div>`; }
+    h+=`</section>`;
+  }
+  h+=`<section class="panel"><h2>Installation</h2><div class="grid">
+      ${fld('Monitor',sel('monitor','data-k="monitor"',CAT.mon.map(m=>[m.m,`${m.m} · ${m.t}`]),s.monitor,'None'),'wide')}
+      ${fld('Cable slack, %',num('slack','data-k="slack"',s.slack,0,50))}
+      ${fld('Spare connectors, %',num('spare','data-k="spare"',s.spare,0,50))}
+      <div class="checks-row wide">
+        ${['ups:UPS backup','jbox:Junction boxes','conduit:PVC conduit'].map(x=>{const[k,l]=x.split(':');return `<label class="tick"><input type="checkbox" id="${k}" data-k="${k}"${s[k]?' checked':''}>${l}</label>`}).join('')}
+      </div>
+      ${s.conduit?fld('Cable inside conduit, %',num('conduitPct','data-k="conduitPct"',s.conduitPct,0,100)):''}
+    </div></section>`;
+  $('inputs').innerHTML=h;
+  if(keep&&$(keep)) $(keep).focus();
+}
+let lastBom=[];
+function renderResults(){
+  const s=state, c=compute(s);
+  for(const g of c.G){ const e=$('gs-'+g.id), cm=findCam(g); if(e) e.innerHTML=`<b>${nf(bitrate(g)/1000,2)} Mbps</b> per camera · <b>${nf(gbDay(g),1)} GB</b> per day · up to <b>${nf(camWatt(g),1)} W</b> each`+(cm.poe?` (${cm.poe==='at'?'PoE+ 802.3at':cm.poe==='bt'?'PoE++ 802.3bt':'PoE 802.3af'})`:''); }
+  $('recspec').textContent=recSpec(c.rec);
+  const sg=!c.rec?suggestRec(s,c):null;
+  $('recsug').innerHTML=sg?`<p class="gstat after">Smallest fit for these cameras: <b>${esc(sg.m)}</b> <button type="button" class="ghost" data-userec="${esc(sg.m)}">Use it</button></p>`:'';
+  const has=c.n&&c.nDrv, st=!has?'':c.days>=s.target?'ok':c.days>=s.target*.8?'warn':'bad';
+  $('tiles').innerHTML=[
+    ['','Cameras',nf(c.n),c.rec?`${c.rq>1?c.rq+' × ':''}${c.rec.m}`:'no recorder chosen'],
+    ['','Total bitrate',c.n?`${nf(c.kbps/1000,1)} <small>Mbps</small>`:'–','all cameras recording'],
+    ['','Storage used per day',c.n?`${nf(c.gbd)} <small>GB</small>`:'–',c.n?`${nf(c.gbd*30/1000,1)} TB per 30 days`:'add cameras to estimate'],
+    [st,'Retention',has?`${nf(c.days,1)} <small>days</small>`:'–',has?`<span class="pill ${st}">${st==='ok'?'Meets':'Below'} ${s.target}-day target</span>`:'needs cameras and drives'],
+    ['',`Needed for ${s.target} days`,c.n?`${nf(c.needGB/1000,1)} <small>TB</small>`:'–',`${nf(c.usable/1000,1)} TB usable installed`]
+  ].map(t=>`<div class="tile ${t[0]}"><div class="k">${t[1]}</div><div class="v">${t[2]}</div><div class="s">${t[3]}</div></div>`).join('');
+  const PILL={ok:'OK',warn:'Check',bad:'Fix',todo:'To do'};
+  $('checks').innerHTML=checks(s,c).map(k=>`<li class="${k.lvl}"><span class="pill ${k.lvl}">${PILL[k.lvl]}</span><b>${esc(k.t)}</b><p>${esc(k.d)}</p></li>`).join('');
+  $('dia').innerHTML=diagram(s,c); $('diacap').textContent=caption(s,c);
+  // retention table
+  if(!c.n){ $('rtsub').textContent=''; $('rtwrap').innerHTML='<p class="empty">Add cameras to see how long each drive size lasts.</p>'; }
+  else {
+    const rowsR=HDD.map(tb=>{const per=tb*950/c.gbd, need=Math.max(1,Math.ceil(c.needGB/(tb*950)));
+      const fit=!c.rec?['todo','No recorder']:tb>c.rec.tb?['bad',`Over ${c.rec.tb} TB limit`]:need>c.bays?['bad',`Needs ${need} bays, has ${c.bays}`]:['ok','Fits'];
+      return {tb,per,need,fit};});
+    const maxD=Math.max(s.target*1.15,...rowsR.map(r=>r.per));
+    $('rtsub').textContent=`at ${nf(c.gbd)} GB per day`+(c.rec?`, for ${c.rec.m}`:'');
+    $('rtwrap').innerHTML=`<div class="scroll"><table><thead><tr><th>Drive size</th><th class="n">One drive lasts</th><th>Against ${s.target}-day target</th><th class="n">Drives for ${s.target} days</th><th>In this recorder</th><th></th></tr></thead><tbody>`+
+      rowsR.map(r=>`<tr><td>${r.tb} TB</td><td class="n">${nf(r.per,1)} days</td>
+        <td><div class="bar ${r.per>=s.target?'ok':''}"><b style="width:${Math.min(100,r.per/maxD*100)}%"></b><u style="left:${s.target/maxD*100}%" title="Target"></u></div></td>
+        <td class="n">${r.need} × ${r.tb} TB</td><td><span class="pill ${r.fit[0]}">${r.fit[1]}</span></td>
+        <td><button type="button" class="ghost" data-use="${r.tb}:${r.need}">Use</button></td></tr>`).join('')+'</tbody></table></div>';
+  }
+  // materials
+  lastBom=materials(s,c); let prev='';
+  $('copy').disabled=!lastBom.length;
+  $('bomwrap').innerHTML=!lastBom.length?'<p class="empty">Nothing to list yet. Devices appear here as you add them.</p>':
+    `<div class="scroll"><table><thead><tr><th>Item</th><th class="n">Qty</th><th>Unit</th></tr></thead><tbody>`+
+    lastBom.map(r=>(r.cat!==prev?(prev=r.cat,`<tr class="cat"><td colspan="3">${r.cat}</td></tr>`):'')+`<tr><td>${esc(r.item)}<div class="spec">${esc(r.spec)}</div></td><td class="n">${nf(r.qty)}</td><td>${r.unit}</td></tr>`).join('')+'</tbody></table></div>';
+  try{localStorage.setItem('cctv-sim-v2',JSON.stringify(state))}catch(e){}
+}
+function renderNotes(){
+  $('notes').innerHTML=[
+'Recorder and camera specs come from the product pages on hikvision.com, read in December 2026. Hikvision renames and retires models often, so confirm the datasheet of the exact model you buy.',
+'Bitrate per camera follows Hikvision\'s recommended bit rate table for each resolution, frame rate and codec. Low-activity scenes are taken at 75% and busy scenes at 125%. H.264+ and H.265+ figures are averages, so real use can be lower or higher. Type the bitrate from the camera\'s settings into the override field when you know it.',
+'Storage per day = bitrate × recorded seconds ÷ 8. Usable drive space is taken as 95% of the labelled capacity.',
+'Turbo HD recorders limit the frame rate at higher resolutions. The estimate uses the recorder\'s limit when it is lower than the camera setting. HQHI recorders store 4 MP and 5 MP in a reduced-width Lite mode.',
+'UTP balun distances are from Hikvision\'s video balun datasheet. Coax distances are typical RG59 figures, because Hikvision does not publish them per cable grade.',
+'Camera power uses each model\'s maximum PoE or 12 V draw. 12 V voltage drop uses 18 AWG power wire for RG59 Siamese and two paired conductors per polarity for UTP with power baluns.',
+'Switch, monitor and accessory specs are also from hikvision.com. Hikvision does not sell hard drives, BNC connectors, DC plugs or video and power baluns, so those are generic. Junction boxes are named only where the camera datasheet lists one.'].map(t=>`<li>${t}</li>`).join('');
+}
+
+/* ---------- events ---------- */
+const NUMF=new Set(['qty','res','fps','hours','motion','len','ovr','w','tb','recQty','target','slack','spare','conduitPct']);
+const STRUCT=new Set(['sys','ippower','acable','apower','recorder','model','mode','conduit']);
+const nextId=a=>Math.max(0,...a.map(x=>x.id))+1;
+function applyModel(g){
+  const cm=findCam(g); if(!cm) return;
+  g.res=cm.custom?4:cm.mp; g.fps=Math.min(15,cm.fps);
+  const cs=cm.codecs||ALLC; g.codec=cs.includes('h265')?'h265':cs[cs.length-1];
+  if(cm.custom) g.w=cm.w;
+}
+function onInput(e){
+  const t=e.target, k=t.dataset.k, f=t.dataset.f;
+  if(!k&&!f) return;
+  let v=t.type==='checkbox'?t.checked:t.value;
+  if(NUMF.has(k||f)) v=Math.max(0,parseFloat(v)||0);
+  if(f){ const row=state[t.dataset.c].find(x=>x.id==t.dataset.i); if(!row) return; row[f]=f==='qty'?Math.round(v):v; if(f==='model'&&t.dataset.c==='cams') applyModel(row); }
+  else {
+    state[k]=v;
+    if(k==='sys'){ state.recorder=''; for(const g of state.cams) if(g.model!=='custom') g.model=''; else if(v==='analog'&&g.res>8) g.res=8; if(v==='analog') state.switches=[]; }
+  }
+  if(STRUCT.has(k||f)) renderInputs();
+  renderResults();
+}
+document.addEventListener('input',onInput);
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button'); if(!t) return;
+  const d=t.dataset; let focus=null;
+  if(d.add==='cams'){ const id=nextId(state.cams); state.cams.push({id,model:'',name:'Location '+id,qty:1,res:4,fps:15,codec:'h265',act:'med',mode:'cont',hours:24,motion:30,len:30,ovr:0,w:0}); focus=`c${id}-model`; }
+  else if(d.add==='drives'){ const id=nextId(state.drives), rec=findRec(); state.drives.push({id,tb:rec?Math.min(4,rec.tb):4,qty:1}); focus=`d${id}-tb`; }
+  else if(d.add==='switches'){ const id=nextId(state.switches); state.switches.push({id,model:'',qty:1}); focus=`s${id}-model`; }
+  else if(d.del){ const [c,i]=d.del.split(':'); state[c]=state[c].filter(x=>x.id!=i); }
+  else if(d.use){ const [tb,q]=d.use.split(':').map(Number); state.drives=[{id:1,tb,qty:q}]; }
+  else if(d.userec){ state.recorder=d.userec; }
+  else if(t.id==='example'){ state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),JSON.parse(JSON.stringify(EXAMPLE))); }
+  else if(t.id==='clear'){ state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),{sys:state.sys}); }
+  else if(t.id==='copy'){
+    const txt='Category\tItem\tSpecification\tQty\tUnit\n'+lastBom.map(r=>[r.cat,r.item,r.spec,r.qty,r.unit].join('\t')).join('\n');
+    const done=m=>{$('copymsg').textContent=m; setTimeout(()=>$('copymsg').textContent='',2500)};
+    try{ navigator.clipboard.writeText(txt).then(()=>done('Copied. Paste into Excel.'),()=>done('Copy was blocked by the browser.')); }catch(err){ done('Copy was blocked by the browser.'); }
+    return;
+  } else return;
+  renderInputs(); renderResults();
+  if(focus&&$(focus)) $(focus).focus();
+});
+
+/* ---------- boot ---------- */
+function start(d){
+  let saved=null;
+  if(d&&Array.isArray(d.cams)) saved=d;
+  else try{ const j=JSON.parse(localStorage.getItem('cctv-sim-v2')); if(j&&Array.isArray(j.cams)) saved=j; }catch(e){}
+  state=Object.assign(JSON.parse(JSON.stringify(EMPTY)),saved||{});
+  window.claude?.hot?.snapshot(()=>state);
+  renderNotes(); renderInputs(); renderResults();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
